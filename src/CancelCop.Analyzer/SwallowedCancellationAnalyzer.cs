@@ -135,11 +135,73 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             if (!CanMatch(cancellationException, caughtType))
                 continue;
 
+            if (!FilterMayCatchCancellation(earlier, cancellationException, semanticModel, cancellationToken))
+                continue;
+
             if (RethrowsOrThrows(earlier.Block, earlier, semanticModel, cancellationToken))
                 return true;
         }
 
         return false;
+    }
+
+    private static bool FilterMayCatchCancellation(
+        CatchClauseSyntax catchClause,
+        INamedTypeSymbol cancellationException,
+        SemanticModel semanticModel,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        var filter = catchClause.Filter?.FilterExpression;
+        if (filter == null)
+            return true;
+
+        if (catchClause.Declaration is not { } declaration ||
+            semanticModel.GetDeclaredSymbol(declaration, cancellationToken) is not { } caughtException)
+        {
+            return true;
+        }
+
+        return !ConditionExcludesCancellation(filter, caughtException, cancellationException, semanticModel, cancellationToken);
+    }
+
+    private static bool ConditionExcludesCancellation(
+        ExpressionSyntax condition,
+        ISymbol caughtException,
+        INamedTypeSymbol cancellationException,
+        SemanticModel semanticModel,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalAndExpression } logicalAnd)
+        {
+            return ConditionExcludesCancellation(logicalAnd.Left, caughtException, cancellationException, semanticModel, cancellationToken) ||
+                   ConditionExcludesCancellation(logicalAnd.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+        }
+
+        if (condition is BinaryExpressionSyntax
+            {
+                RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression,
+                Left: IdentifierNameSyntax nullIdentifier,
+                Right: LiteralExpressionSyntax { RawKind: (int)SyntaxKind.NullLiteralExpression },
+            } nullCheck &&
+            SymbolEqualityComparer.Default.Equals(
+                semanticModel.GetSymbolInfo(nullIdentifier, cancellationToken).Symbol,
+                caughtException))
+        {
+            return nullCheck.IsKind(SyntaxKind.EqualsExpression);
+        }
+
+        if (!TryGetTypeTest(condition, out var identifier, out var typeSyntax, out var isNegated) ||
+            !SymbolEqualityComparer.Default.Equals(
+                semanticModel.GetSymbolInfo(identifier, cancellationToken).Symbol,
+                caughtException) ||
+            semanticModel.GetSymbolInfo(typeSyntax, cancellationToken).Symbol is not INamedTypeSymbol testedType)
+        {
+            return false;
+        }
+
+        return isNegated
+            ? CanOverlapCancellationHierarchy(cancellationException, testedType)
+            : !CanMatch(cancellationException, testedType);
     }
 
     private static bool ContainsAwaitInCurrentScope(SyntaxNode block)
