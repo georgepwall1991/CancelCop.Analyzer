@@ -89,6 +89,11 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
         if (catchClause.Parent is not TryStatementSyntax tryStatement)
             return;
 
+        // An earlier catch in the same try that catches cancellation and rethrows it lets
+        // OperationCanceledException propagate before this broad catch can swallow it.
+        if (EarlierCatchRethrowsCancellation(tryStatement, catchClause, context.SemanticModel, context.CancellationToken))
+            return;
+
         // Cancellation can only surface where awaited work runs.
         if (!ContainsAwaitInCurrentScope(tryStatement.Block))
             return;
@@ -102,6 +107,39 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             return;
 
         context.ReportDiagnostic(Diagnostic.Create(Rule, catchClause.CatchKeyword.GetLocation()));
+    }
+
+    private static bool EarlierCatchRethrowsCancellation(
+        TryStatementSyntax tryStatement,
+        CatchClauseSyntax catchClause,
+        SemanticModel semanticModel,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        if (semanticModel.Compilation.GetTypeByMetadataName("System.OperationCanceledException")
+            is not { } cancellationException)
+        {
+            return false;
+        }
+
+        foreach (var earlier in tryStatement.Catches)
+        {
+            if (earlier == catchClause)
+                break;
+
+            if (earlier.Declaration?.Type is not { } typeSyntax)
+                continue;
+
+            if (semanticModel.GetTypeInfo(typeSyntax, cancellationToken).Type is not INamedTypeSymbol caughtType)
+                continue;
+
+            if (!CanMatch(cancellationException, caughtType))
+                continue;
+
+            if (RethrowsOrThrows(earlier.Block, earlier, semanticModel, cancellationToken))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool ContainsAwaitInCurrentScope(SyntaxNode block)
