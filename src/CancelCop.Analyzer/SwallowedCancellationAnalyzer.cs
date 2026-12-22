@@ -177,6 +177,12 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
                    ConditionExcludesCancellation(logicalAnd.Right, caughtException, cancellationException, semanticModel, cancellationToken);
         }
 
+        if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalOrExpression } logicalOr)
+        {
+            return ConditionExcludesCancellation(logicalOr.Left, caughtException, cancellationException, semanticModel, cancellationToken) &&
+                   ConditionExcludesCancellation(logicalOr.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+        }
+
         if (condition is BinaryExpressionSyntax
             {
                 RawKind: (int)SyntaxKind.EqualsExpression or (int)SyntaxKind.NotEqualsExpression,

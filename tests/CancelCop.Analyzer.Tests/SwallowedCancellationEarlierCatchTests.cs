@@ -100,6 +100,57 @@ public class TestClass
     }
 
     [Fact]
+    public async Task EarlierCatchWithDisjunctiveFilterThatExcludesCancellation_ShouldStillReportDiagnostic()
+    {
+        // Neither disjunct can match cancellation, so the filter rejects it and the
+        // broad catch below still swallows it.
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException || ex is InvalidOperationException)
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task EarlierCatchWithDisjunctiveFilterThatCanCatchCancellation_ShouldNotReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException || ex is OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        await VerifyCS.VerifyAnalyzerAsync(test);
+    }
+
+    [Fact]
     public async Task EarlierCatchWithNullCheckFilter_ShouldStillReportDiagnostic()
     {
         var test = Harness + @"
