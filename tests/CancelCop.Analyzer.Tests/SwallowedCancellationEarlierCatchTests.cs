@@ -176,6 +176,82 @@ public class TestClass
     }
 
     [Fact]
+    public async Task EarlierCatchWithNegatedSubtypeFilterThatCanCatchCancellation_ShouldStillReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (!(ex is TaskCanceledException))
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task EarlierCatchWithNegatedSubtypePatternThatCanCatchCancellation_ShouldStillReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is not TaskCanceledException)
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task EarlierCatchWithDeclarationPatternThatExcludesCancellation_ShouldStillReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException ioe)
+        {
+            Log(ioe);
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
+    [Fact]
     public async Task EarlierCatchWithDisjunctiveFilterThatExcludesCancellation_ShouldStillReportDiagnostic()
     {
         // Neither disjunct can match cancellation, so the filter rejects it and the

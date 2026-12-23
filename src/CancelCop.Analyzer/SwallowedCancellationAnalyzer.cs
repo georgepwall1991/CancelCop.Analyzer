@@ -161,11 +161,26 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        return ConditionExcludesCancellation(filter, caughtException, cancellationException, semanticModel, cancellationToken) != true;
+        var result = EvaluateCancellationFilter(filter, caughtException, cancellationException, semanticModel, cancellationToken);
+        return result is CancellationFilterResult.Includes or CancellationFilterResult.Unknown;
     }
 
-    // null means the condition is not one we can reason about, so it may catch cancellation.
-    private static bool? ConditionExcludesCancellation(
+    private enum CancellationFilterResult
+    {
+        // The filter never matches a cancellation exception.
+        Excludes,
+
+        // The filter matches some cancellation exceptions but not every one.
+        Partial,
+
+        // Every cancellation exception matches the filter.
+        Includes,
+
+        // The filter is not reasoned about; treat it as possibly matching cancellation.
+        Unknown,
+    }
+
+    private static CancellationFilterResult EvaluateCancellationFilter(
         ExpressionSyntax condition,
         ISymbol caughtException,
         INamedTypeSymbol cancellationException,
@@ -177,30 +192,40 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
 
         if (condition is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression } logicalNot)
         {
-            var operand = ConditionExcludesCancellation(logicalNot.Operand, caughtException, cancellationException, semanticModel, cancellationToken);
-            return operand.HasValue ? !operand.Value : null;
+            var operand = EvaluateCancellationFilter(logicalNot.Operand, caughtException, cancellationException, semanticModel, cancellationToken);
+            return operand switch
+            {
+                CancellationFilterResult.Excludes => CancellationFilterResult.Includes,
+                CancellationFilterResult.Includes => CancellationFilterResult.Excludes,
+                CancellationFilterResult.Partial => CancellationFilterResult.Partial,
+                _ => CancellationFilterResult.Unknown,
+            };
         }
 
         if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalAndExpression } logicalAnd)
         {
-            var left = ConditionExcludesCancellation(logicalAnd.Left, caughtException, cancellationException, semanticModel, cancellationToken);
-            var right = ConditionExcludesCancellation(logicalAnd.Right, caughtException, cancellationException, semanticModel, cancellationToken);
-            if (left == true || right == true)
-                return true;
-            if (left == false && right == false)
-                return false;
-            return null;
+            var left = EvaluateCancellationFilter(logicalAnd.Left, caughtException, cancellationException, semanticModel, cancellationToken);
+            var right = EvaluateCancellationFilter(logicalAnd.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+            if (left == CancellationFilterResult.Excludes || right == CancellationFilterResult.Excludes)
+                return CancellationFilterResult.Excludes;
+            if (left == CancellationFilterResult.Includes && right == CancellationFilterResult.Includes)
+                return CancellationFilterResult.Includes;
+            if (left == CancellationFilterResult.Unknown && right == CancellationFilterResult.Unknown)
+                return CancellationFilterResult.Unknown;
+            return CancellationFilterResult.Partial;
         }
 
         if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalOrExpression } logicalOr)
         {
-            var left = ConditionExcludesCancellation(logicalOr.Left, caughtException, cancellationException, semanticModel, cancellationToken);
-            var right = ConditionExcludesCancellation(logicalOr.Right, caughtException, cancellationException, semanticModel, cancellationToken);
-            if (left == false || right == false)
-                return false;
-            if (left == true && right == true)
-                return true;
-            return null;
+            var left = EvaluateCancellationFilter(logicalOr.Left, caughtException, cancellationException, semanticModel, cancellationToken);
+            var right = EvaluateCancellationFilter(logicalOr.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+            if (left == CancellationFilterResult.Includes || right == CancellationFilterResult.Includes)
+                return CancellationFilterResult.Includes;
+            if (left == CancellationFilterResult.Excludes && right == CancellationFilterResult.Excludes)
+                return CancellationFilterResult.Excludes;
+            if (left == CancellationFilterResult.Unknown || right == CancellationFilterResult.Unknown)
+                return CancellationFilterResult.Unknown;
+            return CancellationFilterResult.Partial;
         }
 
         if (condition is BinaryExpressionSyntax
@@ -213,7 +238,9 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
                 semanticModel.GetSymbolInfo(nullIdentifier, cancellationToken).Symbol,
                 caughtException))
         {
-            return nullCheck.IsKind(SyntaxKind.EqualsExpression);
+            return nullCheck.IsKind(SyntaxKind.EqualsExpression)
+                ? CancellationFilterResult.Excludes
+                : CancellationFilterResult.Includes;
         }
 
         if (!TryGetTypeTest(condition, out var identifier, out var typeSyntax, out var isNegated) ||
@@ -222,12 +249,25 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
                 caughtException) ||
             semanticModel.GetSymbolInfo(typeSyntax, cancellationToken).Symbol is not INamedTypeSymbol testedType)
         {
-            return null;
+            return CancellationFilterResult.Unknown;
         }
 
-        return isNegated
-            ? CanOverlapCancellationHierarchy(cancellationException, testedType)
-            : !CanMatch(cancellationException, testedType);
+        var positive = !CanOverlapCancellationHierarchy(cancellationException, testedType)
+            ? CancellationFilterResult.Excludes
+            : CanMatch(cancellationException, testedType)
+                ? CancellationFilterResult.Includes
+                : CancellationFilterResult.Partial;
+
+        if (!isNegated)
+            return positive;
+
+        return positive switch
+        {
+            CancellationFilterResult.Excludes => CancellationFilterResult.Includes,
+            CancellationFilterResult.Includes => CancellationFilterResult.Excludes,
+            CancellationFilterResult.Partial => CancellationFilterResult.Partial,
+            _ => CancellationFilterResult.Unknown,
+        };
     }
 
     private static bool ContainsAwaitInCurrentScope(SyntaxNode block)
@@ -345,6 +385,18 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
         {
             identifier = patternIdentifier;
             typeSyntax = typePattern.Type;
+            isNegated = false;
+            return true;
+        }
+
+        if (condition is IsPatternExpressionSyntax
+            {
+                Expression: IdentifierNameSyntax declarationPatternIdentifier,
+                Pattern: DeclarationPatternSyntax declarationPattern,
+            })
+        {
+            identifier = declarationPatternIdentifier;
+            typeSyntax = declarationPattern.Type;
             isNegated = false;
             return true;
         }
