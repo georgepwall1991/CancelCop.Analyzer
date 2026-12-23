@@ -171,6 +171,9 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
         SemanticModel semanticModel,
         System.Threading.CancellationToken cancellationToken)
     {
+        while (condition is ParenthesizedExpressionSyntax parenthesized)
+            condition = parenthesized.Expression;
+
         if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalAndExpression } logicalAnd)
         {
             return ConditionExcludesCancellation(logicalAnd.Left, caughtException, cancellationException, semanticModel, cancellationToken) ||
