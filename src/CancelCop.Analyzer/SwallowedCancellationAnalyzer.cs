@@ -161,10 +161,11 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             return true;
         }
 
-        return !ConditionExcludesCancellation(filter, caughtException, cancellationException, semanticModel, cancellationToken);
+        return ConditionExcludesCancellation(filter, caughtException, cancellationException, semanticModel, cancellationToken) != true;
     }
 
-    private static bool ConditionExcludesCancellation(
+    // null means the condition is not one we can reason about, so it may catch cancellation.
+    private static bool? ConditionExcludesCancellation(
         ExpressionSyntax condition,
         ISymbol caughtException,
         INamedTypeSymbol cancellationException,
@@ -174,16 +175,32 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
         while (condition is ParenthesizedExpressionSyntax parenthesized)
             condition = parenthesized.Expression;
 
+        if (condition is PrefixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalNotExpression } logicalNot)
+        {
+            var operand = ConditionExcludesCancellation(logicalNot.Operand, caughtException, cancellationException, semanticModel, cancellationToken);
+            return operand.HasValue ? !operand.Value : null;
+        }
+
         if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalAndExpression } logicalAnd)
         {
-            return ConditionExcludesCancellation(logicalAnd.Left, caughtException, cancellationException, semanticModel, cancellationToken) ||
-                   ConditionExcludesCancellation(logicalAnd.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+            var left = ConditionExcludesCancellation(logicalAnd.Left, caughtException, cancellationException, semanticModel, cancellationToken);
+            var right = ConditionExcludesCancellation(logicalAnd.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+            if (left == true || right == true)
+                return true;
+            if (left == false && right == false)
+                return false;
+            return null;
         }
 
         if (condition is BinaryExpressionSyntax { RawKind: (int)SyntaxKind.LogicalOrExpression } logicalOr)
         {
-            return ConditionExcludesCancellation(logicalOr.Left, caughtException, cancellationException, semanticModel, cancellationToken) &&
-                   ConditionExcludesCancellation(logicalOr.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+            var left = ConditionExcludesCancellation(logicalOr.Left, caughtException, cancellationException, semanticModel, cancellationToken);
+            var right = ConditionExcludesCancellation(logicalOr.Right, caughtException, cancellationException, semanticModel, cancellationToken);
+            if (left == false || right == false)
+                return false;
+            if (left == true && right == true)
+                return true;
+            return null;
         }
 
         if (condition is BinaryExpressionSyntax
@@ -205,7 +222,7 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
                 caughtException) ||
             semanticModel.GetSymbolInfo(typeSyntax, cancellationToken).Symbol is not INamedTypeSymbol testedType)
         {
-            return false;
+            return null;
         }
 
         return isNegated
