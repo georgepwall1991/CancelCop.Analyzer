@@ -252,11 +252,17 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             return CancellationFilterResult.Unknown;
         }
 
+        // A recursive pattern's subpatterns can reject values of the tested type, so when the type
+        // can match cancellation the outcome depends on the subpatterns: stay Unknown, as before
+        // the type was read from the pattern.
+        var narrowed = condition is IsPatternExpressionSyntax { Pattern: RecursivePatternSyntax };
         var positive = !CanOverlapCancellationHierarchy(cancellationException, testedType)
             ? CancellationFilterResult.Excludes
-            : CanMatch(cancellationException, testedType)
-                ? CancellationFilterResult.Includes
-                : CancellationFilterResult.Partial;
+            : narrowed
+                ? CancellationFilterResult.Unknown
+                : CanMatch(cancellationException, testedType)
+                    ? CancellationFilterResult.Includes
+                    : CancellationFilterResult.Partial;
 
         if (!isNegated)
             return positive;
@@ -414,6 +420,20 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             identifier = negatedPatternIdentifier;
             typeSyntax = negatedTypePattern.Expression;
             isNegated = true;
+            return true;
+        }
+
+        if (condition is IsPatternExpressionSyntax
+            {
+                Expression: IdentifierNameSyntax recursivePatternIdentifier,
+                Pattern: RecursivePatternSyntax { Type: { } recursivePatternType },
+            })
+        {
+            // `ex is IOException { HResult: 5 }`: the explicit type bounds what can match, while
+            // the subpattern can only narrow it further (see EvaluateCancellationFilter).
+            identifier = recursivePatternIdentifier;
+            typeSyntax = recursivePatternType;
+            isNegated = false;
             return true;
         }
 
