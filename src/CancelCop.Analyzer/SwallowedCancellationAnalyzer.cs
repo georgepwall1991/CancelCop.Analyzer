@@ -243,6 +243,17 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
                 : CancellationFilterResult.Includes;
         }
 
+        if (condition is IsPatternExpressionSyntax isPattern &&
+            isPattern.Expression is IdentifierNameSyntax patternIdentifier &&
+            SymbolEqualityComparer.Default.Equals(
+                semanticModel.GetSymbolInfo(patternIdentifier, cancellationToken).Symbol,
+                caughtException))
+        {
+            var patternResult = EvaluatePattern(isPattern.Pattern, cancellationException, semanticModel, cancellationToken);
+            if (patternResult is { } result)
+                return result;
+        }
+
         if (!TryGetTypeTest(condition, out var identifier, out var typeSyntax, out var isNegated) ||
             !SymbolEqualityComparer.Default.Equals(
                 semanticModel.GetSymbolInfo(identifier, cancellationToken).Symbol,
@@ -375,6 +386,97 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
         }
 
         return false;
+    }
+
+    private static CancellationFilterResult? EvaluatePattern(
+        PatternSyntax pattern,
+        INamedTypeSymbol cancellationException,
+        SemanticModel semanticModel,
+        System.Threading.CancellationToken cancellationToken)
+    {
+        if (pattern is ParenthesizedPatternSyntax parenthesizedPattern)
+            return EvaluatePattern(parenthesizedPattern.Pattern, cancellationException, semanticModel, cancellationToken);
+
+        if (pattern is UnaryPatternSyntax { RawKind: (int)SyntaxKind.NotPattern } notPattern)
+        {
+            var inner = EvaluatePattern(notPattern.Pattern, cancellationException, semanticModel, cancellationToken);
+            if (inner is not { } innerResult)
+                return null;
+            return innerResult switch
+            {
+                CancellationFilterResult.Excludes => CancellationFilterResult.Includes,
+                CancellationFilterResult.Includes => CancellationFilterResult.Excludes,
+                CancellationFilterResult.Partial => CancellationFilterResult.Partial,
+                _ => CancellationFilterResult.Unknown,
+            };
+        }
+
+        if (pattern is BinaryPatternSyntax binaryPattern &&
+            (binaryPattern.IsKind(SyntaxKind.OrPattern) || binaryPattern.IsKind(SyntaxKind.AndPattern)))
+        {
+            var left = EvaluatePattern(binaryPattern.Left, cancellationException, semanticModel, cancellationToken);
+            var right = EvaluatePattern(binaryPattern.Right, cancellationException, semanticModel, cancellationToken);
+            if (left is not { } leftResult || right is not { } rightResult)
+                return null;
+            if (binaryPattern.IsKind(SyntaxKind.OrPattern))
+            {
+                if (leftResult == CancellationFilterResult.Includes || rightResult == CancellationFilterResult.Includes)
+                    return CancellationFilterResult.Includes;
+                if (leftResult == CancellationFilterResult.Excludes && rightResult == CancellationFilterResult.Excludes)
+                    return CancellationFilterResult.Excludes;
+                if (leftResult == CancellationFilterResult.Unknown || rightResult == CancellationFilterResult.Unknown)
+                    return CancellationFilterResult.Unknown;
+                return CancellationFilterResult.Partial;
+            }
+
+            if (leftResult == CancellationFilterResult.Excludes || rightResult == CancellationFilterResult.Excludes)
+                return CancellationFilterResult.Excludes;
+            if (leftResult == CancellationFilterResult.Includes && rightResult == CancellationFilterResult.Includes)
+                return CancellationFilterResult.Includes;
+            return CancellationFilterResult.Partial;
+        }
+
+        SyntaxNode? typeSyntax;
+        var isNegated = false;
+        var narrowed = false;
+        switch (pattern)
+        {
+            case TypePatternSyntax typePattern:
+                typeSyntax = typePattern.Type;
+                break;
+            case DeclarationPatternSyntax declarationPattern:
+                typeSyntax = declarationPattern.Type;
+                break;
+            case RecursivePatternSyntax { Type: { } recursivePatternType }:
+                typeSyntax = recursivePatternType;
+                narrowed = true;
+                break;
+            case ConstantPatternSyntax constantPattern:
+                typeSyntax = constantPattern.Expression;
+                break;
+            default:
+                return null;
+        }
+
+        if (semanticModel.GetSymbolInfo(typeSyntax, cancellationToken).Symbol is not INamedTypeSymbol testedType)
+            return null;
+
+        var positive = !CanOverlapCancellationHierarchy(cancellationException, testedType)
+            ? CancellationFilterResult.Excludes
+            : narrowed
+                ? CancellationFilterResult.Unknown
+                : CanMatch(cancellationException, testedType)
+                    ? CancellationFilterResult.Includes
+                    : CancellationFilterResult.Partial;
+        if (!isNegated)
+            return positive;
+        return positive switch
+        {
+            CancellationFilterResult.Excludes => CancellationFilterResult.Includes,
+            CancellationFilterResult.Includes => CancellationFilterResult.Excludes,
+            CancellationFilterResult.Partial => CancellationFilterResult.Partial,
+            _ => CancellationFilterResult.Unknown,
+        };
     }
 
     private static bool TryGetTypeTest(

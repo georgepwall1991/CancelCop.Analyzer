@@ -303,6 +303,55 @@ public class TestClass
     }
 
     [Fact]
+    public async Task EarlierCatchWithOrPatternFilterThatExcludesCancellation_ShouldStillReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or InvalidOperationException)
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task EarlierCatchWithOrPatternFilterThatCanCatchCancellation_ShouldNotReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is System.IO.IOException or OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        await VerifyCS.VerifyAnalyzerAsync(test);
+    }
+
+    [Fact]
     public async Task EarlierCatchWithRecursivePatternThatExcludesCancellation_ShouldStillReportDiagnostic()
     {
         // `System.IO.IOException { HResult: 5 }` is a type test with a narrowing subpattern.
