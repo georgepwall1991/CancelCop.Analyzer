@@ -532,4 +532,54 @@ public class TestClass
         var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
         await VerifyCS.VerifyAnalyzerAsync(test, expected);
     }
+
+    [Fact]
+    public async Task EarlierCatchWithNullPatternFilter_ShouldStillReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is null)
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
+    [Fact]
+    public async Task EarlierCatchWithNegatedEmptyRecursivePattern_ShouldStillReportDiagnostic()
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException { })
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
 }

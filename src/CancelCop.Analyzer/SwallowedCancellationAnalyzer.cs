@@ -265,8 +265,11 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
 
         // A recursive pattern's subpatterns can reject values of the tested type, so when the type
         // can match cancellation the outcome depends on the subpatterns: stay Unknown, as before
-        // the type was read from the pattern.
-        var narrowed = condition is IsPatternExpressionSyntax { Pattern: RecursivePatternSyntax };
+        // the type was read from the pattern. An empty `{ }` adds no restriction.
+        var narrowed = condition is IsPatternExpressionSyntax
+        {
+            Pattern: RecursivePatternSyntax recursiveCondition
+        } && HasNarrowingSubpatterns(recursiveCondition);
         var positive = !CanOverlapCancellationHierarchy(cancellationException, testedType)
             ? CancellationFilterResult.Excludes
             : !CanMatch(cancellationException, testedType)
@@ -460,11 +463,15 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             case DeclarationPatternSyntax declarationPattern:
                 typeSyntax = declarationPattern.Type;
                 break;
-            case RecursivePatternSyntax { Type: { } recursivePatternType }:
+            case RecursivePatternSyntax { Type: { } recursivePatternType } recursive:
                 typeSyntax = recursivePatternType;
-                narrowed = true;
+                narrowed = HasNarrowingSubpatterns(recursive);
                 break;
             case ConstantPatternSyntax constantPattern:
+                // `ex is null` can never match the caught exception; classify the
+                // constant before resolving a type symbol from the literal.
+                if (constantPattern.Expression.IsKind(SyntaxKind.NullLiteralExpression))
+                    return CancellationFilterResult.Excludes;
                 typeSyntax = constantPattern.Expression;
                 break;
             default:
@@ -492,6 +499,12 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             CancellationFilterResult.Partial => CancellationFilterResult.Partial,
             _ => CancellationFilterResult.Unknown,
         };
+    }
+
+    private static bool HasNarrowingSubpatterns(RecursivePatternSyntax pattern)
+    {
+        return pattern.PositionalPatternClause is { Subpatterns.Count: > 0 } ||
+               pattern.PropertyPatternClause is { Subpatterns.Count: > 0 };
     }
 
     private static bool TryGetTypeTest(
