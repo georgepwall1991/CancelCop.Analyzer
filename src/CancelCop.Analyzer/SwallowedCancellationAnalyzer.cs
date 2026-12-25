@@ -417,7 +417,18 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             var left = EvaluatePattern(binaryPattern.Left, cancellationException, semanticModel, cancellationToken);
             var right = EvaluatePattern(binaryPattern.Right, cancellationException, semanticModel, cancellationToken);
             if (left is not { } leftResult || right is not { } rightResult)
+            {
+                // An unrecognized operand is Unknown, but a decisive Excludes in an `and`
+                // conjunction still proves cancellation cannot satisfy the pattern.
+                if (binaryPattern.IsKind(SyntaxKind.AndPattern) &&
+                    (left == CancellationFilterResult.Excludes || right == CancellationFilterResult.Excludes))
+                {
+                    return CancellationFilterResult.Excludes;
+                }
+
                 return null;
+            }
+
             if (binaryPattern.IsKind(SyntaxKind.OrPattern))
             {
                 if (leftResult == CancellationFilterResult.Includes || rightResult == CancellationFilterResult.Includes)

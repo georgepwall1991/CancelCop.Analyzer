@@ -379,6 +379,33 @@ public class TestClass
         await VerifyCS.VerifyAnalyzerAsync(test, expected);
     }
 
+    [Theory]
+    [InlineData("ex is System.IO.IOException and { HResult: 5 }")]
+    [InlineData("ex is { HResult: 5 } and System.IO.IOException")]
+    public async Task EarlierCatchWithAndPatternUnknownOperandAndExcludingType_ShouldStillReportDiagnostic(string filter)
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (" + filter + @")
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
     [Fact]
     public async Task EarlierCatchWithRecursivePatternThatCanCatchCancellation_ShouldNotReportDiagnostic()
     {
