@@ -269,11 +269,13 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
         var narrowed = condition is IsPatternExpressionSyntax { Pattern: RecursivePatternSyntax };
         var positive = !CanOverlapCancellationHierarchy(cancellationException, testedType)
             ? CancellationFilterResult.Excludes
-            : narrowed
-                ? CancellationFilterResult.Unknown
-                : CanMatch(cancellationException, testedType)
-                    ? CancellationFilterResult.Includes
-                    : CancellationFilterResult.Partial;
+            : !CanMatch(cancellationException, testedType)
+                // A subtype of the cancellation exception never covers a plain
+                // OperationCanceledException, with or without a narrowing subpattern.
+                ? CancellationFilterResult.Partial
+                : narrowed
+                    ? CancellationFilterResult.Unknown
+                    : CancellationFilterResult.Includes;
 
         if (!isNegated)
             return positive;
@@ -474,11 +476,13 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
 
         var positive = !CanOverlapCancellationHierarchy(cancellationException, testedType)
             ? CancellationFilterResult.Excludes
-            : narrowed
-                ? CancellationFilterResult.Unknown
-                : CanMatch(cancellationException, testedType)
-                    ? CancellationFilterResult.Includes
-                    : CancellationFilterResult.Partial;
+            : !CanMatch(cancellationException, testedType)
+                // A subtype of the cancellation exception never covers a plain
+                // OperationCanceledException, with or without a narrowing subpattern.
+                ? CancellationFilterResult.Partial
+                : narrowed
+                    ? CancellationFilterResult.Unknown
+                    : CancellationFilterResult.Includes;
         if (!isNegated)
             return positive;
         return positive switch

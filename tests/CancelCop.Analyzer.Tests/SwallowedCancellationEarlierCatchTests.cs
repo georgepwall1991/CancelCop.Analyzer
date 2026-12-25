@@ -351,6 +351,36 @@ public class TestClass
         await VerifyCS.VerifyAnalyzerAsync(test);
     }
 
+    [Theory]
+    [InlineData("ex is TaskCanceledException { }")]
+    [InlineData("ex is not TaskCanceledException { }")]
+    public async Task EarlierCatchWithRecursivePatternOnCancellationSubtype_ShouldStillReportDiagnostic(string filter)
+    {
+        // A plain OperationCanceledException is not a TaskCanceledException, so the subtype test
+        // (even with a narrowing subpattern, even negated) cannot cover all cancellation and the
+        // broad catch below still swallows it.
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (" + filter + @")
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
     [Fact]
     public async Task EarlierCatchWithRecursivePatternThatExcludesCancellation_ShouldStillReportDiagnostic()
     {
