@@ -436,6 +436,33 @@ public class TestClass
         await VerifyCS.VerifyAnalyzerAsync(test, expected);
     }
 
+    [Theory]
+    [InlineData("ex is not (OperationCanceledException or { HResult: 5 })")]
+    [InlineData("ex is not ({ HResult: 5 } or OperationCanceledException)")]
+    public async Task EarlierCatchWithOrPatternUnknownOperandAndIncludingType_ShouldStillReportDiagnostic(string filter)
+    {
+        var test = Harness + @"
+    public async Task RunAsync(CancellationToken token)
+    {
+        try
+        {
+            await DoAsync(token);
+        }
+        catch (Exception ex) when (" + filter + @")
+        {
+            throw;
+        }
+        {|#0:catch|} (Exception ex)
+        {
+            Log(ex);
+        }
+    }
+}";
+
+        var expected = VerifyCS.Diagnostic("CC019").WithLocation(0);
+        await VerifyCS.VerifyAnalyzerAsync(test, expected);
+    }
+
     [Fact]
     public async Task EarlierCatchWithRecursivePatternThatCanCatchCancellation_ShouldNotReportDiagnostic()
     {

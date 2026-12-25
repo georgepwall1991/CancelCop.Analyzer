@@ -424,11 +424,17 @@ public class SwallowedCancellationAnalyzer : DiagnosticAnalyzer
             if (left is not { } leftResult || right is not { } rightResult)
             {
                 // An unrecognized operand is Unknown, but a decisive Excludes in an `and`
-                // conjunction still proves cancellation cannot satisfy the pattern.
+                // conjunction still proves cancellation cannot satisfy the pattern, and a
+                // decisive Includes in an `or` disjunction still proves it can.
                 if (binaryPattern.IsKind(SyntaxKind.AndPattern) &&
                     (left == CancellationFilterResult.Excludes || right == CancellationFilterResult.Excludes))
                 {
                     return CancellationFilterResult.Excludes;
+                }
+                if (binaryPattern.IsKind(SyntaxKind.OrPattern) &&
+                    (left == CancellationFilterResult.Includes || right == CancellationFilterResult.Includes))
+                {
+                    return CancellationFilterResult.Includes;
                 }
 
                 return null;
